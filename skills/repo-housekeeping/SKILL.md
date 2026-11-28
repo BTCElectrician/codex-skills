@@ -14,7 +14,13 @@ universal filename or duplicate repository doctrine.
 - Work in the named repository. If none is named, use the current workspace;
   do not fan out across repositories by inference.
 - Treat unrelated dirty changes as user or agent work. Preserve them and edit
-  only the files this closeout owns.
+  only the files this closeout owns, but never pass one silently. For each
+  unrelated change, check whether the same or a newer version is already on
+  the default branch or in a merged pull request. If it is, it is a leftover
+  draft: stash it with a label naming the merged change (never discard it),
+  then fast-forward the checkout when it is otherwise clean. If it is not,
+  report it as an open loose end with its file, probable owner task, and age,
+  so it is either finished or deliberately parked.
 - Housekeeping does not authorize implementation, release, deployment,
   destructive cleanup, or another repository's writes.
 - Default to no new document. Keep requested deliverables, operating decisions
