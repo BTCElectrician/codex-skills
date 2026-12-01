@@ -85,9 +85,11 @@ python3 scripts/render_env_safe_update.py \
   - Do not use `PUT /services/{id}/env-vars`.
 - Always create a backup before apply.
   - Redacted backup is always written.
-- Treat Render env snapshots as potentially partial; local restore files may also be stale.
-  - `GET /services/{id}/env-vars` may not return every key.
-  - Without `--canonical-env-file`, keys reported as missing from the snapshot are not proven to be new.
+- The script reads every Render env page (`limit=100` with cursor paging) and
+  stops with an error if any page fails or paging stalls. Render returns only
+  20 rows per unpaged call, so never trust a single unpaged read.
+  - `remote_snapshot_count` should match the service's real key count.
+  - Local restore files may be stale; only the remote snapshot establishes current values.
 - Keep secret values out of logs.
   - Default output is key-level only.
 - Use single-key updates only.
@@ -116,15 +118,18 @@ Default full backup target:
 
 Important:
 - If you provide `--canonical-env-file`, the full backup is based on that canonical file.
-- If you do not provide `--canonical-env-file`, the full backup is only a Render API snapshot and may be partial.
+- If you do not provide `--canonical-env-file`, the full backup is the paged Render API snapshot.
 - Use secure storage for any full backup file.
 
 ## Troubleshooting
 
 - If auth fails, report the dependent operation and follow the authorized
   credential workflow. Do not initiate login or credential changes automatically.
-- If the dry-run shows `keys_missing_from_render_snapshot`, the snapshot is incomplete for those keys.
-  - Re-run with `--canonical-env-file` to retain restore context; it does not prove remote values.
+- If the dry-run shows `keys_missing_from_render_snapshot`, those keys are absent on
+  Render (the read is paged). Check `remote_snapshot_count` before trusting that.
+- Credentials resolve as `--api-key`, `RENDER_API_KEY`, macOS Keychain
+  (`com.ohmni.render.api-key` / `collin`), then `~/.render/cli.yaml`. A 401
+  usually means a stale CLI login file; do not print or move the key.
 - If behavior is unchanged, inspect whether a reload is required; deploy/restart
   only within applicable authorization.
 - If CORS fails, verify exact `Origin` values and protocol (`https://`).

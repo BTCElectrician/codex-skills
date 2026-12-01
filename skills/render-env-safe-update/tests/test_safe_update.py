@@ -71,5 +71,36 @@ class SafeUpdateTest(unittest.TestCase):
         self.exercise(False)
 
 
+    def _page(self, start, count, cursor_prefix='c'):
+        return [{'envVar': {'key': f'K{i}', 'value': 'v'}, 'cursor': f'{cursor_prefix}{i}'} for i in range(start, start + count)]
+
+    def test_reads_every_page(self):
+        pages = [self._page(0, 100), self._page(100, 82)]
+        responses = [Mock(status_code=200, json=Mock(return_value=p)) for p in pages]
+        with patch.object(mod.requests, 'get', side_effect=responses) as get:
+            env = mod.api_get_env_vars('fake', 'srv-test')
+        self.assertEqual(len(env), 182)
+        self.assertIn('K181', env)
+        self.assertEqual(get.call_args_list[0].kwargs['params'], {'limit': 100})
+        self.assertEqual(get.call_args_list[1].kwargs['params'], {'limit': 100, 'cursor': 'c99'})
+
+    def test_failed_later_page_fails_closed(self):
+        responses = [Mock(status_code=200, json=Mock(return_value=self._page(0, 100))), Mock(status_code=500)]
+        with patch.object(mod.requests, 'get', side_effect=responses):
+            with self.assertRaises(mod.RenderEnvError):
+                mod.api_get_env_vars('fake', 'srv-test')
+
+    def test_stalled_cursor_fails_closed(self):
+        page = self._page(0, 100)
+        responses = [Mock(status_code=200, json=Mock(return_value=page)) for _ in range(3)]
+        with patch.object(mod.requests, 'get', side_effect=responses):
+            with self.assertRaises(mod.RenderEnvError):
+                mod.api_get_env_vars('fake', 'srv-test')
+
+    def test_keychain_used_before_cli_file(self):
+        with patch.dict(mod.os.environ, {}, clear=True), patch.object(mod, '_keychain_render_key', return_value='from-keychain'):
+            self.assertEqual(mod.load_render_api_key(''), 'from-keychain')
+
+
 if __name__ == '__main__':
     unittest.main()

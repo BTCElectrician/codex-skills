@@ -9,7 +9,7 @@
 5. Decide whether a canonical local env file is available.
 6. Run dry-run first.
 7. Confirm redacted backup file exists.
-8. Missing remote keys remain unknown even with a local canonical file. Only remote evidence establishes unchanged values.
+8. Confirm `remote_snapshot_count` matches the service's key count. Only remote evidence establishes unchanged values.
 
 ## Apply
 
@@ -28,7 +28,7 @@
 
 - Never use `PUT /services/{id}/env-vars` to replace the collection.
 - The skill script uses `PUT /services/{id}/env-vars/{key}` one key at a time.
-- Render `GET /services/{id}/env-vars` may return a partial snapshot.
+- Render `GET /services/{id}/env-vars` returns 20 rows unless paged; the script pages with `limit=100` and a cursor and fails closed.
 - A full backup written without `--canonical-env-file` is only a snapshot, not a guaranteed full restore source.
 
 ## CORS Verification Command
