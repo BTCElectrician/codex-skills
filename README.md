@@ -57,11 +57,11 @@ do not override or deduplicate their repository definitions.
 
 Codex CLI example:
 
-  codex exec --full-auto "Use $flask-redundancy-audit on this repo"
+  codex exec --full-auto "Use $repo-housekeeping on this repo"
 
 VS Code extension example:
 
-  Use $flask-redundancy-audit on this repo and write redundancy-audit.md
+  Use $repo-housekeeping on this repo
 
 Note: a restart may be required for new skills to load.
 
