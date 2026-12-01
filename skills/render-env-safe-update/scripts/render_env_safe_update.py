@@ -67,7 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--api-key",
         default="",
-        help="Render API key override (default: RENDER_API_KEY or ~/.render/cli.yaml)",
+        help="Render API key override (default: RENDER_API_KEY, macOS Keychain, then ~/.render/cli.yaml)",
     )
     parser.add_argument(
         "--canonical-env-file",
@@ -111,6 +111,24 @@ def now_ts() -> str:
     return datetime.now(CT).strftime("%Y%m%d-%H%M%S")
 
 
+KEYCHAIN_SERVICE = os.getenv("RENDER_KEYCHAIN_SERVICE", "com.ohmni.render.api-key")
+KEYCHAIN_ACCOUNT = os.getenv("RENDER_KEYCHAIN_ACCOUNT", "collin")
+
+
+def _keychain_render_key() -> str:
+    """Read the Render key from the macOS Keychain; empty string if unavailable."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        result = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip()
+
+
 def load_render_api_key(explicit_key: str = "") -> str:
     if explicit_key:
         return explicit_key.strip()
@@ -118,6 +136,10 @@ def load_render_api_key(explicit_key: str = "") -> str:
     env_key = (os.getenv("RENDER_API_KEY") or "").strip()
     if env_key:
         return env_key
+
+    keychain_key = _keychain_render_key()
+    if keychain_key:
+        return keychain_key
 
     cfg_path = Path.home() / ".render" / "cli.yaml"
     if not cfg_path.exists():
@@ -174,21 +196,45 @@ def parse_env_file(path_str: str) -> Dict[str, str]:
     return env_map
 
 
-def api_get_env_vars(api_key: str, service_id: str) -> Dict[str, str]:
-    url = f"{API_BASE}/services/{service_id}/env-vars"
-    resp = requests.get(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=30)
-    if resp.status_code >= 400:
-        raise RenderEnvError(f"GET env vars failed ({resp.status_code})")
+ENV_PAGE_LIMIT = 100
+ENV_MAX_PAGES = 50
 
-    rows = resp.json()
+
+def api_get_env_vars(api_key: str, service_id: str) -> Dict[str, str]:
+    """Read every env var by following Render's cursor pages.
+
+    Render returns 20 rows per call by default, so a single unpaged read
+    silently misses most keys on a large service. Fails closed on any page
+    error, a malformed page, or a cursor that does not advance.
+    """
+    url = f"{API_BASE}/services/{service_id}/env-vars"
     env_map: Dict[str, str] = {}
-    for row in rows:
-        env_var = row.get("envVar") or {}
-        key = env_var.get("key")
-        if not key:
-            continue
-        env_map[key] = str(env_var.get("value", ""))
-    return env_map
+    cursor = ""
+    seen_cursors: set = set()
+    for _ in range(ENV_MAX_PAGES):
+        params: Dict[str, object] = {"limit": ENV_PAGE_LIMIT}
+        if cursor:
+            params["cursor"] = cursor
+        resp = requests.get(url, headers={"Authorization": f"Bearer {api_key}"}, params=params, timeout=30)
+        if resp.status_code >= 400:
+            raise RenderEnvError(f"GET env vars failed ({resp.status_code})")
+        rows = resp.json()
+        if not isinstance(rows, list):
+            raise RenderEnvError("GET env vars returned an unexpected shape")
+        for row in rows:
+            env_var = row.get("envVar") or {}
+            key = env_var.get("key")
+            if not key:
+                continue
+            env_map[key] = str(env_var.get("value", ""))
+        if len(rows) < ENV_PAGE_LIMIT:
+            return env_map
+        next_cursor = rows[-1].get("cursor") or ""
+        if not next_cursor or next_cursor in seen_cursors:
+            raise RenderEnvError("GET env vars paging stalled; snapshot incomplete")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    raise RenderEnvError(f"GET env vars exceeded {ENV_MAX_PAGES} pages; snapshot incomplete")
 
 
 def write_backups(
@@ -354,7 +400,7 @@ def main() -> int:
             else None
         )
         baseline_label = "Render API snapshot (canonical file is restore context only)"
-        baseline_warning = "Render GET /env-vars can be partial. Missing keys are unknown; a local canonical file cannot prove current remote values."
+        baseline_warning = "Render snapshot is read across all pages; a key missing from it is absent on Render. A local canonical file cannot prove current remote values."
         backups = write_backups(
             backup_dir=Path(args.backup_dir).expanduser().resolve(),
             service_id=args.service_id,
