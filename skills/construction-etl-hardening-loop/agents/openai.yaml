@@ -1,4 +1,4 @@
 interface:
-  display_name: "Construction Evidence Hardening"
-  short_description: "Harden cross-trade extraction without parser sprawl"
-  default_prompt: "Use $construction-etl-hardening-loop to repair this construction extraction gap at the earliest faulty layer while preserving model-native, cross-trade behavior."
+  display_name: "Trace Missing Drawing Data"
+  short_description: "Trace missing drawing data to the final reader"
+  default_prompt: "Use $construction-etl-hardening-loop to find where the printed items went missing before they reached the final reader."
